@@ -6,3 +6,4 @@ def extract_pdf_text(path):
     for page in reader.pages:
         chunks.append(page.extract_text() or '')
     return '\n'.join(chunks)
+    
