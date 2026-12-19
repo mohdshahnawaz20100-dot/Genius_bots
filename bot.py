@@ -1,4 +1,5 @@
-import os, json, logging, tempfile, asyncio, signal
+import os, json, logging, tempfile, asyncio, signal, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 # Choose a writable SQLite location before importing database.py.
@@ -261,11 +262,45 @@ async def run_bot():
                 await app.post_shutdown(app)
 
 
+class HealthHandler(BaseHTTPRequestHandler):
+    # Minimal HTTP endpoint so Render Web Service detects an open port.
+    def do_GET(self):
+        if self.path not in ('/', '/health'):
+            self.send_response(404)
+            self.end_headers()
+            return
+        body = b'GENIUS_QUIZ is running'
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        # Keep routine health checks out of the application logs.
+        return
+
+
 def main():
-    # Create and own the event loop explicitly; avoid get_event_loop() on
-    # Python versions where the main thread no longer gets one automatically.
-    asyncio.run(run_bot())
+    # Render Web Services require the process to listen on the PORT they provide.
+    port = int(os.getenv('PORT', '10000'))
+    health_server = ThreadingHTTPServer(('0.0.0.0', port), HealthHandler)
+    health_thread = threading.Thread(
+        target=health_server.serve_forever,
+        name='render-health-server',
+        daemon=True,
+    )
+    health_thread.start()
+    log.info('Render health server listening on port %s', port)
+
+    try:
+        # Create and own the event loop explicitly.
+        asyncio.run(run_bot())
+    finally:
+        health_server.shutdown()
+        health_server.server_close()
 
 
 if __name__ == '__main__':
     main()
+    
