@@ -16,6 +16,7 @@ def init_db():
         try: c.execute('ALTER TABLE attempts ADD COLUMN display_name TEXT DEFAULT "Student"')
         except sqlite3.OperationalError: pass
         c.execute('CREATE INDEX IF NOT EXISTS idx_questions_exam_subject ON questions(exam,subject)')
+        c.execute('CREATE INDEX IF NOT EXISTS idx_questions_chapter ON questions(exam,subject,chapter,needs_review)')
         c.execute('CREATE INDEX IF NOT EXISTS idx_attempts_user ON attempts(user_id)')
 
 def add_question(q):
@@ -26,18 +27,28 @@ def add_question(q):
     ans=str(q['answer']).upper()
     if ans not in 'ABCD' or len(ans)!=1: raise ValueError('answer must be A/B/C/D')
     with conn() as c:
-        exists=c.execute('SELECT id FROM questions WHERE exam=? AND subject=? AND question=?',(str(q['exam']).upper(),str(q['subject']).title(),q['question'])).fetchone()
+        exists=c.execute('SELECT id FROM questions WHERE exam=? AND subject=? AND chapter=? AND question=?',(str(q['exam']).upper(),str(q['subject']).title(),str(q.get('chapter','')),q['question'])).fetchone()
         if exists: return False
         c.execute('INSERT INTO questions(exam,subject,chapter,question,options,answer,explanation,source,year,source_type,needs_review) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
           (str(q['exam']).upper(),str(q['subject']).title(),q.get('chapter',''),q['question'],json.dumps(opts,ensure_ascii=False),ans,q.get('explanation',''),q.get('source',''),str(q.get('year','')),q.get('source_type','manual'),int(q.get('needs_review',0))))
     return True
 
-def get_questions(exam,subject,limit=10):
+def get_questions(exam,subject,limit=10,chapter=None):
     with conn() as c:
         sql='SELECT id FROM questions WHERE exam=? AND subject=? AND needs_review=0'
-        if limit==-1: rows=c.execute(sql+' ORDER BY RANDOM()',(exam.upper(),subject.title())).fetchall()
-        else: rows=c.execute(sql+' ORDER BY RANDOM() LIMIT ?',(exam.upper(),subject.title(),max(1,int(limit)))).fetchall()
+        args=[exam.upper(),subject.title()]
+        if chapter:
+            sql += ' AND LOWER(TRIM(chapter))=LOWER(TRIM(?))'
+            args.append(str(chapter))
+        if limit==-1: rows=c.execute(sql+' ORDER BY RANDOM()',tuple(args)).fetchall()
+        else: rows=c.execute(sql+' ORDER BY RANDOM() LIMIT ?',tuple(args+[max(1,int(limit))])).fetchall()
         return [r['id'] for r in rows]
+
+def get_chapter_counts(exam, subject):
+    with conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT chapter, COUNT(*) AS count FROM questions WHERE exam=? AND subject=? AND needs_review=0 AND TRIM(chapter)<>'' GROUP BY chapter ORDER BY chapter COLLATE NOCASE",
+            (exam.upper(), subject.title()))]
 
 def get_question(qid):
     if not qid:return None
@@ -68,3 +79,4 @@ def review_question(qid, approve=True):
     with conn() as c:
         if approve: c.execute('UPDATE questions SET needs_review=0 WHERE id=?',(qid,))
         else: c.execute('DELETE FROM questions WHERE id=? AND needs_review=1',(qid,))
+        
