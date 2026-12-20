@@ -79,4 +79,14 @@ def review_question(qid, approve=True):
     with conn() as c:
         if approve: c.execute('UPDATE questions SET needs_review=0 WHERE id=?',(qid,))
         else: c.execute('DELETE FROM questions WHERE id=? AND needs_review=1',(qid,))
+
+
+def reassign_source_chapter(source, exam, subject, chapter):
+    """Move previously imported rows from this exact source into its canonical chapter."""
+    with conn() as c:
+        cur = c.execute(
+            'UPDATE questions SET chapter=? WHERE source=? AND exam=? AND subject=?',
+            (str(chapter).strip(), str(source), str(exam).upper(), str(subject).title())
+        )
+        return cur.rowcount
         
